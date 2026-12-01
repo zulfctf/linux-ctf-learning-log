@@ -29,6 +29,7 @@ The goal is to document concepts, common pitfalls, and repeatable practice exerc
 
 - [SHA-256 integrity manifest CLI](tools/integrity_manifest.py) — create and verify JSON manifests for files in a local directory using Python's standard library.
 - [CLI regression tests](tests/test_integrity_manifest.py) — check intact/modified/missing files, invalid manifests, and path traversal protections.
+- [Permscope POSIX permissions auditor](tools/permscope.py) — read-only scan for world-writable files/directories and broadly readable `.pem`/`.key` files; [CLI regression tests](tests/test_permscope_cli.py) cover clean trees, risky permissions, symlink exclusions, and exit codes. Run `python3 tools/permscope.py --self-test` or `python3 tools/permscope.py /path/you/own` (POSIX systems).
 
 Requires **Python 3.9+**. Try it with a disposable directory:
 
