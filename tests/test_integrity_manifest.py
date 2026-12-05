@@ -37,7 +37,7 @@ class ManifestTests(unittest.TestCase):
         (self.root / "nested" / "hello.txt").write_bytes(b"changed\n")
         failed = self.run_cli("verify")
         self.assertEqual(failed.returncode, 1)
-        self.assertIn("FAIL nested/hello.txt", failed.stdout)
+        self.assertIn("FAIL 'nested/hello.txt'", failed.stdout)
 
     def test_missing_file_is_failure(self):
         self.assertEqual(self.run_cli("create").returncode, 0)
@@ -90,6 +90,16 @@ class ManifestTests(unittest.TestCase):
         files = json.loads(self.manifest.read_text())["files"]
         self.assertNotIn("escape", files)
 
+    def test_duplicate_json_keys_rejected(self):
+        self.manifest.write_text('{"algorithm":"sha256","files":{},"files":{}}')
+        self.assertEqual(self.run_cli("verify").returncode, 2)
+
+    def test_null_path_rejected(self):
+        self.manifest.write_text(json.dumps({
+            "algorithm": "sha256", "files": {"bad\x00name": "0" * 64}
+        }))
+        self.assertEqual(self.run_cli("verify").returncode, 2)
+
     def test_invalid_digest_rejected(self):
         self.manifest.write_text(json.dumps({
             "algorithm": "sha256", "files": {"nested/hello.txt": "not-a-digest"}
@@ -103,7 +113,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(self.run_cli("verify").returncode, 0)
         checked = self.run_cli("verify", "--strict")
         self.assertEqual(checked.returncode, 1)
-        self.assertIn("FAIL untracked file: new.txt", checked.stdout)
+        self.assertIn("FAIL untracked file: 'new.txt'", checked.stdout)
 
     def test_strict_excludes_manifest_and_symlinks(self):
         self.manifest = self.root / "manifest.json"
