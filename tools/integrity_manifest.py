@@ -23,10 +23,23 @@ def digest(path: Path) -> str:
     return h.hexdigest()
 
 
+def reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key!r}")
+        result[key] = value
+    return result
+
+
+def raise_walk_error(error):
+    raise error
+
+
 def safe_relative(name: str) -> Path:
     """Reject absolute paths, traversal, and noncanonical path components."""
     p = PurePosixPath(name)
-    if (not name or "\\" in name or p.is_absolute() or
+    if (not name or "\x00" in name or "\\" in name or p.is_absolute() or
             any(part in ("", ".", "..") for part in name.split("/")) or
             str(p) != name):
         raise ValueError(f"unsafe manifest path: {name!r}")
@@ -56,7 +69,7 @@ def create(root: Path, manifest: Path) -> int:
     if not root.is_dir():
         raise ValueError(f"not a directory: {root}")
     entries = {}
-    for base, dirs, files in os.walk(root, followlinks=False):
+    for base, dirs, files in os.walk(root, followlinks=False, onerror=raise_walk_error):
         dirs[:] = sorted(d for d in dirs if not (Path(base) / d).is_symlink())
         for name in sorted(files):
             path = Path(base) / name
@@ -65,6 +78,7 @@ def create(root: Path, manifest: Path) -> int:
                 continue
             if not path.is_file():
                 continue
+            safe_relative(rel.as_posix())
             entries[rel.as_posix()] = digest(path)
     # Manifest is written only after scanning; the caller chooses its location.
     manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -75,7 +89,7 @@ def create(root: Path, manifest: Path) -> int:
 
 
 def verify(root: Path, manifest: Path, strict: bool = False) -> int:
-    document = json.loads(manifest.read_text(encoding="utf-8"))
+    document = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
     if not isinstance(document, dict) or document.get("algorithm") != "sha256":
         raise ValueError("unsupported manifest format or algorithm")
     entries = document.get("files")
@@ -89,17 +103,17 @@ def verify(root: Path, manifest: Path, strict: bool = False) -> int:
         try:
             actual = digest(confined_regular_file(root, rel))
         except (OSError, ValueError) as exc:
-            print(f"FAIL {name}: {exc}")
+            print(f"FAIL {name!r}: {str(exc)!r}")
             failures += 1
             continue
         ok = actual == expected
-        print(f"{'OK  ' if ok else 'FAIL'} {name}")
+        print(f"{'OK  ' if ok else 'FAIL'} {name!r}")
         failures += not ok
     if strict:
         # Compare a fresh snapshot with recorded paths. Use the same symlink
         # policy as creation, and never include the manifest itself.
         current = set()
-        for base, dirs, files in os.walk(root, followlinks=False):
+        for base, dirs, files in os.walk(root, followlinks=False, onerror=raise_walk_error):
             dirs[:] = sorted(d for d in dirs if not (Path(base) / d).is_symlink())
             for filename in files:
                 path = Path(base) / filename
@@ -107,7 +121,7 @@ def verify(root: Path, manifest: Path, strict: bool = False) -> int:
                     continue
                 current.add(path.relative_to(root).as_posix())
         for extra in sorted(current - entries.keys()):
-            print(f"FAIL untracked file: {extra}")
+            print(f"FAIL untracked file: {extra!r}")
             failures += 1
     print(f"Verified {len(entries)} entries; {failures} failures")
     return 1 if failures else 0
