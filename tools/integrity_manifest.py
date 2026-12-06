@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import sys
+import tempfile
 
 CHUNK_SIZE = 1024 * 1024
 
@@ -82,8 +83,20 @@ def create(root: Path, manifest: Path) -> int:
             entries[rel.as_posix()] = digest(path)
     # Manifest is written only after scanning; the caller chooses its location.
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(json.dumps({"algorithm": "sha256", "files": entries},
-                                   indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                         dir=manifest.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump({"algorithm": "sha256", "files": entries},
+                      stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, manifest)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     print(f"Recorded {len(entries)} files in {manifest}")
     return 0
 
