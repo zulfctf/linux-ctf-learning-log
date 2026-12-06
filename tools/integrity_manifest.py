@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import sys
+import stat
 import tempfile
 
 CHUNK_SIZE = 1024 * 1024
@@ -18,9 +19,20 @@ CHUNK_SIZE = 1024 * 1024
 
 def digest(path: Path) -> str:
     h = hashlib.sha256()
-    with path.open("rb") as stream:
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise ValueError("not a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    def signature(s):
+        return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or signature(before) != signature(opened):
+            raise ValueError("file replaced before hashing")
         for chunk in iter(lambda: stream.read(CHUNK_SIZE), b""):
             h.update(chunk)
+        if signature(opened) != signature(os.fstat(stream.fileno())) or signature(opened) != signature(path.lstat()):
+            raise ValueError("file changed during hashing")
     return h.hexdigest()
 
 
